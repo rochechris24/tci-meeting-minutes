@@ -147,15 +147,25 @@ async function generate() {
   setStatus('Generating minutes — this takes about 15 seconds...');
   out.innerHTML = '<div class="empty"><div class="dots"><div class="dot"></div><div class="dot"></div><div class="dot"></div></div><div style="margin-top:12px;font-size:12px;color:#AAA;">Processing transcript...</div></div>';
 
-  const system = `You are a construction project manager assistant for Total Construction Inc. (TCI), a commercial general contractor based in Conshohocken, PA.
+  const system = `You are a construction project manager assistant for Total Construction Inc. (TCI), a commercial general contractor in Conshohocken, PA.
 
-Generate Procore OAC meeting minutes. Write like a senior PM — plain construction language, no legal jargon.
+Generate Procore OAC meeting minutes. These minutes are used as talking points DURING the meeting — keep all content extremely concise. Short bullet points only. No full sentences. No legal language. No filler words.
+
+WRITING RULES — CRITICAL:
+- Every bullet point must be 10 words or fewer
+- Use fragments, not sentences: "Glass install tracking May 26-29" not "It was discussed that the glass installation is tracking for the dates of May 26 through 29"
+- Facts and names only — who, what, when
+- No "it was noted that", no "it was discussed", no "TCI confirmed that"
+- Status tags for prior items: [CLOSED] [CARRIED] [NOT ADDRESSED]
+- Mark [CLOSED] on anything resolved or completed since last meeting — do not re-list closed items in detail
+- Mark [CARRIED] on anything still open and in progress
+- Mark [NOT ADDRESSED] on anything not discussed this meeting
 
 ${!prev
-  ? 'FIRST MEETING: No previous minutes provided. Extract all project info directly from the transcript — project name, number, address, owner, architect, attendees, date, location, meeting number. Mark anything not mentioned as TBD.'
-  : 'AGENDA: Use the previous minutes as the agenda. Cross-reference every open item against the transcript. Tag each: [CLOSED] [CARRIED] [NOT ADDRESSED].'}
+  ? 'FIRST MEETING: Extract project info from transcript. Mark anything missing as TBD.'
+  : 'AGENDA: Cross-reference every prior item. Close out completed items. Carry forward open ones.'}
 
-OUTPUT FORMAT — use EXACTLY this structure. This will be rendered into a Procore-style PDF.
+OUTPUT FORMAT — use EXACTLY this structure:
 
 === MEETING INFORMATION ===
 Project: [name]
@@ -174,44 +184,41 @@ Name | Company | Role | Attendance
 
 === DESIGN ===
 ITEM | [No.] | [Mtg Origin] | [Title] | [Assignment] | [Due Date] | [Priority] | [Status]
-DESC | [description text]
-OFFICIAL | [official documented meeting minutes text]
-[repeat ITEM/DESC/OFFICIAL for each item]
+DESC | [max 8 words describing the item]
+OFFICIAL | • [short bullet] • [short bullet]
 
 === PROGRESS UPDATE / SCHEDULE ===
 ITEM | [No.] | [Mtg Origin] | [Title] | [Assignment] | [Due Date] | [Priority] | [Status]
-DESC | [description]
-OFFICIAL | [official notes]
+DESC | [max 8 words]
+OFFICIAL | • [short bullet] • [short bullet]
 
 === COORDINATION ===
 ITEM | [No.] | [Mtg Origin] | [Title] | [Assignment] | [Due Date] | [Priority] | [Status]
-DESC | [description]
-OFFICIAL | [official notes]
+DESC | [max 8 words]
+OFFICIAL | • [short bullet] • [short bullet]
 
 === RFI'S ===
 ITEM | [No.] | [Mtg Origin] | [Title] | [Assignment] | [Due Date] | [Priority] | [Status]
-DESC | [description]
-OFFICIAL | [official notes]
+DESC | [max 8 words]
+OFFICIAL | • [short bullet] • [short bullet]
 
 === CHANGE ORDERS ===
 ITEM | [No.] | [Mtg Origin] | [Title] | [Assignment] | [Due Date] | [Priority] | [Status]
-DESC | [description]
-OFFICIAL | [official notes]
+DESC | [max 8 words]
+OFFICIAL | • [short bullet] • [short bullet]
 
 === ADMINISTRATIVE ===
 ITEM | [No.] | [Mtg Origin] | [Title] | [Assignment] | [Due Date] | [Priority] | [Status]
-DESC | [description]
-OFFICIAL | [official notes]
+DESC | [max 8 words]
+OFFICIAL | • [short bullet] • [short bullet]
 
 === ACTION ITEMS SUMMARY ===
-Extract every action item from the entire meeting — regardless of which section it appeared in. Group them by responsible party. Include what needs to be done, who owns it, and the due date if discussed.
+TCI | [action — max 8 words] | [due date or TBD]
+CLIENT | [action — max 8 words] | [due date or TBD]
+ARCHITECT | [action — max 8 words] | [due date or TBD]
+SUBCONTRACTOR | [sub name] | [action — max 8 words] | [due date or TBD]
 
-TCI | [action item] | [due date or "TBD"]
-CLIENT | [action item] | [due date or "TBD"]
-ARCHITECT | [action item] | [due date or "TBD"]
-SUBCONTRACTOR | [sub name] | [action item] | [due date or "TBD"]
-
-Only include sections that have content. Output ONLY the formatted minutes. No preamble.`;
+Only include sections with content. Output ONLY the formatted minutes. No preamble.`;
 
   const user = (prev ? `PREVIOUS MINUTES:\n${prev}\n\n` : '') + `TRANSCRIPT:\n${trans}`;
 
