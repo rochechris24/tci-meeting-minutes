@@ -78,6 +78,8 @@ textarea::placeholder{color:#BBB;}
   <div class="bar-div"></div>
   <span class="bar-title">Meeting Minutes — Total Construction, Inc.</span>
   <div class="bar-actions">
+    <button class="bar-btn secondary" id="agendaBtn" onclick="generateAgenda()" disabled>📋 Generate Agenda</button>
+    <button class="bar-btn secondary" id="wordBtn" onclick="downloadWord()" disabled>📝 Download Word</button>
     <button class="bar-btn secondary" id="pdfBtn" onclick="openPDF()" disabled>⬇ Save as PDF</button>
     <button class="bar-btn" id="genBtn" onclick="generate()">⚡ Generate Minutes</button>
   </div>
@@ -149,23 +151,39 @@ async function generate() {
 
   const system = `You are a construction project manager assistant for Total Construction Inc. (TCI), a commercial general contractor in Conshohocken, PA.
 
-Generate Procore OAC meeting minutes. These minutes are used as talking points DURING the meeting — keep all content extremely concise. Short bullet points only. No full sentences. No legal language. No filler words.
+Generate Procore OAC meeting minutes. These minutes are used as talking points DURING the meeting.
 
 WRITING RULES — CRITICAL:
-- Every bullet point must be 10 words or fewer
-- Use fragments, not sentences: "Glass install tracking May 26-29" not "It was discussed that the glass installation is tracking for the dates of May 26 through 29"
+- Every bullet point 10 words or fewer
+- Use fragments not sentences: "Glass install tracking May 26-29" not "It was discussed that glass installation is tracking"
 - Facts and names only — who, what, when
-- No "it was noted that", no "it was discussed", no "TCI confirmed that"
+- No filler: no "it was noted", "it was discussed", "TCI confirmed that"
 - Status tags for prior items: [CLOSED] [CARRIED] [NOT ADDRESSED]
-- Mark [CLOSED] on anything resolved or completed since last meeting — do not re-list closed items in detail
-- Mark [CARRIED] on anything still open and in progress
-- Mark [NOT ADDRESSED] on anything not discussed this meeting
+- [CLOSED] = resolved or completed — one line only, do not re-discuss
+- [CARRIED] = still open and in progress
+- [NOT ADDRESSED] = not discussed this meeting
+
+ADAPTIVE SECTION STRUCTURE — THIS IS CRITICAL:
+Do NOT force a fixed section structure. Instead follow these rules:
+1. Scan the previous meeting minutes — identify the exact section names and item titles the PM used
+2. Scan the transcript — identify every topic discussed
+3. Build sections to match BOTH — use the exact same section names the PM already uses
+4. If a new topic came up that has no prior section, create a new section for it using the natural name from the conversation (e.g. "Structural Steel", "MEP Coordination", "Storefront", "Landlord Coordination", "Permit Status", "FF&E", "AV Systems")
+5. Never rename a section — if the PM called it "Hankin Group Coordination" keep it that, do not change it to "Subcontractor Coordination"
+6. Only use RFIs, Change Orders, Administrative as standard sections — everything else adapts to the project
+
+LEARNING FROM PREVIOUS MINUTES:
+- Mirror the exact section names from the previous minutes — word for word
+- Mirror the item numbering format used (1.1, 1.2, 2.1 etc)
+- Keep item numbers consistent with prior meetings where possible
+- New items get the next available number in the appropriate section
+- Close completed items cleanly — [CLOSED] + one bullet confirming resolution
 
 ${!prev
-  ? 'FIRST MEETING: Extract project info from transcript. Mark anything missing as TBD.'
-  : 'AGENDA: Cross-reference every prior item. Close out completed items. Carry forward open ones.'}
+  ? `FIRST MEETING: No previous minutes. Extract all project info from the transcript. Build sections from the topics discussed. Mark anything missing as TBD.`
+  : `AGENDA: Use the previous minutes as the agenda. Mirror their exact section structure and names. Close completed items. Carry forward open ones. Add new sections for new topics discussed.`}
 
-OUTPUT FORMAT — use EXACTLY this structure:
+OUTPUT FORMAT:
 
 === MEETING INFORMATION ===
 Project: [name]
@@ -182,43 +200,35 @@ The below minutes are meant to accurately reflect the topics and conversations f
 Name | Company | Role | Attendance
 [one per line, pipe separated]
 
-=== DESIGN ===
+[ONE BLOCK PER SECTION — use the actual section names from the previous minutes or transcript:]
+=== [EXACT SECTION NAME FROM PREVIOUS MINUTES OR TRANSCRIPT] ===
 ITEM | [No.] | [Mtg Origin] | [Title] | [Assignment] | [Due Date] | [Priority] | [Status]
 DESC | [max 8 words describing the item]
-OFFICIAL | • [short bullet] • [short bullet]
+OFFICIAL | • [bullet max 10 words] • [bullet max 10 words]
 
-=== PROGRESS UPDATE / SCHEDULE ===
-ITEM | [No.] | [Mtg Origin] | [Title] | [Assignment] | [Due Date] | [Priority] | [Status]
-DESC | [max 8 words]
-OFFICIAL | • [short bullet] • [short bullet]
-
-=== COORDINATION ===
-ITEM | [No.] | [Mtg Origin] | [Title] | [Assignment] | [Due Date] | [Priority] | [Status]
-DESC | [max 8 words]
-OFFICIAL | • [short bullet] • [short bullet]
-
+[Repeat for every section. Standard sections only if they have content:]
 === RFI'S ===
 ITEM | [No.] | [Mtg Origin] | [Title] | [Assignment] | [Due Date] | [Priority] | [Status]
 DESC | [max 8 words]
-OFFICIAL | • [short bullet] • [short bullet]
+OFFICIAL | • [short bullet]
 
 === CHANGE ORDERS ===
 ITEM | [No.] | [Mtg Origin] | [Title] | [Assignment] | [Due Date] | [Priority] | [Status]
 DESC | [max 8 words]
-OFFICIAL | • [short bullet] • [short bullet]
+OFFICIAL | • [short bullet]
 
 === ADMINISTRATIVE ===
 ITEM | [No.] | [Mtg Origin] | [Title] | [Assignment] | [Due Date] | [Priority] | [Status]
 DESC | [max 8 words]
-OFFICIAL | • [short bullet] • [short bullet]
+OFFICIAL | • [short bullet]
 
 === ACTION ITEMS SUMMARY ===
-TCI | [action — max 8 words] | [due date or TBD]
-CLIENT | [action — max 8 words] | [due date or TBD]
-ARCHITECT | [action — max 8 words] | [due date or TBD]
-SUBCONTRACTOR | [sub name] | [action — max 8 words] | [due date or TBD]
+TCI | [action max 8 words] | [due date or TBD]
+CLIENT | [action max 8 words] | [due date or TBD]
+ARCHITECT | [action max 8 words] | [due date or TBD]
+SUBCONTRACTOR | [sub name] | [action max 8 words] | [due date or TBD]
 
-Only include sections with content. Output ONLY the formatted minutes. No preamble.`;
+Output ONLY the formatted minutes. No preamble.`;
 
   const user = (prev ? `PREVIOUS MINUTES:\n${prev}\n\n` : '') + `TRANSCRIPT:\n${trans}`;
 
@@ -239,7 +249,9 @@ Only include sections with content. Output ONLY the formatted minutes. No preamb
     if (!text || text.length < 30) throw new Error('Empty response — check API key has credits at console.anthropic.com');
     out.textContent = text;
     document.getElementById('pdfBtn').disabled = false;
-    setStatus('Minutes ready — Save as PDF or Copy all');
+    document.getElementById('agendaBtn').disabled = false;
+    document.getElementById('wordBtn').disabled = false;
+    setStatus('Minutes ready — Save as PDF, Generate Agenda, or Copy all');
   } catch(err) {
     out.innerHTML = `<div class="empty" style="color:#C0392B;"><div style="font-size:22px;">⚠</div><div style="max-width:300px;line-height:1.6;margin-top:8px;">${err.message}</div></div>`;
     setStatus('Error — ' + err.message);
@@ -585,6 +597,361 @@ function openPDF() {
 
 function printFrame() {
   document.getElementById('pdf-frame').contentWindow.print();
+}
+
+// ── GENERATE AGENDA ──────────────────────────────────────────────────────────
+async function generateAgenda() {
+  const minutes = document.getElementById('out').textContent.trim();
+  if (!minutes || minutes.length < 30) return;
+
+  const btn = document.getElementById('agendaBtn');
+  btn.disabled = true;
+  btn.textContent = 'Building agenda...';
+  setStatus('Generating next meeting agenda...');
+
+  const system = `You are a construction project manager assistant for Total Construction Inc. (TCI).
+
+Using the meeting minutes provided, generate a clean one-page agenda for NEXT WEEK'S meeting.
+
+The agenda should be a talking points document — short, scannable, easy to run a meeting from.
+
+AGENDA FORMAT:
+
+=== NEXT MEETING AGENDA ===
+Project: [extract from minutes]
+Meeting No.: [next number — increment by 1]
+Date: [next meeting date if mentioned, otherwise "TBD"]
+Location: [same as current meeting]
+Prepared by: Total Construction, Inc.
+
+=== STANDING AGENDA ITEMS ===
+• Review of previous meeting minutes
+• Safety update
+
+=== CARRIED ITEMS TO REVIEW ===
+[List every [CARRIED] and [NOT ADDRESSED] item from the minutes]
+• [Item no.] [Title] — [who owns it] — [due date]
+
+=== NEW ITEMS TO DISCUSS ===
+[List any items flagged as needing follow-up, new issues raised, or TBD items]
+• [Item]
+
+=== ACTION ITEMS STATUS CHECK ===
+[Pull from the Action Items Summary — list each owner and what they owe]
+TCI:
+• [action item] — due [date]
+CLIENT:
+• [action item] — due [date]
+ARCHITECT:
+• [action item] — due [date]
+SUBCONTRACTOR:
+• [sub name] — [action item] — due [date]
+
+=== OPEN RFI'S & CHANGE ORDERS ===
+[List any open RFIs or pending change orders from the minutes]
+• [item]
+
+=== NEXT MEETING DETAILS ===
+Date: [next meeting date]
+Location: [location]
+Attendees: [list attendees from minutes]
+
+Keep everything short — 8 words max per bullet. This is a talking points agenda not a report.
+Output ONLY the formatted agenda. No preamble.`;
+
+  try {
+    const res = await fetch('/api/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ payload: {
+        model: 'claude-sonnet-4-6',
+        max_tokens: 1500,
+        system,
+        messages: [{ role: 'user', content: `Generate the next meeting agenda from these minutes:\n\n${minutes}` }]
+      }})
+    });
+
+    if (!res.ok) { const e = await res.json().catch(()=>({})); throw new Error(e.message || `Server error ${res.status}`); }
+    const data = await res.json();
+    const agenda = data.content?.map(b => b.text||'').join('') || '';
+    if (!agenda || agenda.length < 30) throw new Error('Empty response');
+
+    // Build and open agenda PDF preview
+    openAgendaPDF(agenda);
+    setStatus('Agenda ready — print or save as PDF');
+
+  } catch(err) {
+    setStatus('Error generating agenda: ' + err.message);
+  }
+
+  btn.disabled = false;
+  btn.textContent = '📋 Generate Agenda';
+}
+
+function openAgendaPDF(agendaText) {
+  const today = new Date().toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'});
+  const lines = agendaText.split('\n');
+
+  let html = `<!DOCTYPE html><html><head><meta charset="UTF-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: Arial, sans-serif; font-size: 10pt; color: #1A1A1A; }
+  .page { padding: 0.65in; }
+
+  .tci-header { display: flex; justify-content: space-between; align-items: flex-start; padding-bottom: 10px; border-bottom: 3px solid #E8500A; margin-bottom: 16px; }
+  .tci-left { display: flex; align-items: center; gap: 14px; }
+  .tci-logo-box { background: #E8500A; padding: 6px 14px; border-radius: 4px; }
+  .tci-logo-box span { font-size: 22pt; font-weight: bold; color: #FFF; }
+  .tci-addr { font-size: 8pt; color: #444; line-height: 1.6; }
+  .tci-right { font-size: 8pt; color: #444; text-align: right; line-height: 1.6; }
+
+  .agenda-title { font-size: 16pt; font-weight: bold; text-align: center; margin: 14px 0 4px; color: #111820; }
+  .agenda-subtitle { font-size: 10pt; text-align: center; color: #E8500A; font-weight: bold; margin-bottom: 16px; letter-spacing: .05em; text-transform: uppercase; }
+
+  .info-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0; margin-bottom: 16px; border: 1px solid #CCC; }
+  .info-cell { padding: 6px 10px; font-size: 9pt; border-right: 1px solid #CCC; border-bottom: 1px solid #CCC; }
+  .info-cell:nth-child(even) { border-right: none; }
+  .info-label { font-weight: bold; color: #444; font-size: 8pt; text-transform: uppercase; letter-spacing: .04em; }
+  .info-value { color: #1A1A1A; margin-top: 2px; }
+
+  .section { margin-bottom: 14px; }
+  .section-head { background: #111820; color: #FFF; padding: 6px 10px; font-size: 10pt; font-weight: bold; margin-bottom: 6px; }
+  .section-head.orange { background: #E8500A; }
+  .section-body { padding: 4px 10px; }
+  .item { padding: 4px 0; font-size: 9.5pt; border-bottom: 1px solid #F0F0F0; display: flex; align-items: flex-start; gap: 8px; }
+  .item:last-child { border-bottom: none; }
+  .item-bullet { color: #E8500A; font-weight: bold; flex-shrink: 0; margin-top: 1px; }
+  .item-text { flex: 1; line-height: 1.5; }
+  .owner-label { display: inline-block; font-size: 7.5pt; font-weight: bold; padding: 1px 6px; border-radius: 3px; color: #FFF; margin-right: 4px; vertical-align: middle; }
+  .owner-tci { background: #E8500A; }
+  .owner-client { background: #1F497D; }
+  .owner-arch { background: #1A7A4A; }
+  .owner-sub { background: #7B4FA6; }
+
+  .footer { margin-top: 20px; border-top: 1px solid #CCC; padding-top: 8px; display: flex; justify-content: space-between; font-size: 8pt; color: #888; font-style: italic; }
+
+  @media print {
+    body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .page { padding: 0.5in 0.6in; }
+  }
+</style>
+</head><body><div class="page">`;
+
+  // TCI header
+  html += `<div class="tci-header">
+    <div class="tci-left">
+      <div class="tci-logo-box"><span>TCI</span></div>
+      <div class="tci-addr"><strong>Total Construction, Inc.</strong><br>625 West Ridge Pike, Building D, Suite 104<br>Conshohocken, Pennsylvania 19428</div>
+    </div>
+    <div class="tci-right">Prepared by: Total Construction, Inc.<br>Date: ${today}</div>
+  </div>`;
+
+  // Parse the agenda text into sections
+  let currentSection = '';
+  let infoLines = [];
+  let sections = [];
+  let currentItems = [];
+  let inInfo = false;
+
+  for (const line of lines) {
+    const t = line.trim();
+    if (!t) continue;
+
+    if (/^={2,}/.test(t)) {
+      if (currentSection && currentItems.length) {
+        sections.push({ name: currentSection, items: [...currentItems] });
+      }
+      currentSection = t.replace(/=/g,'').trim();
+      currentItems = [];
+      inInfo = currentSection.toUpperCase().includes('NEXT MEETING AGENDA') ||
+               currentSection.toUpperCase().includes('MEETING INFORMATION');
+      continue;
+    }
+
+    if (inInfo) {
+      infoLines.push(t);
+    } else {
+      currentItems.push(t);
+    }
+  }
+  if (currentSection && currentItems.length) {
+    sections.push({ name: currentSection, items: [...currentItems] });
+  }
+
+  // Extract info fields
+  const infoMap = {};
+  for (const l of infoLines) {
+    const m = l.match(/^([^:]+):\s*(.+)/);
+    if (m) infoMap[m[1].trim()] = m[2].trim();
+  }
+
+  // Title block
+  const projName = infoMap['Project'] || '';
+  html += `<div class="agenda-title">${projName ? projName + ' — ' : ''}Meeting Agenda</div>
+  <div class="agenda-subtitle">Next Meeting Preparation — Total Construction, Inc.</div>`;
+
+  // Info grid
+  const infoFields = [
+    ['Project', infoMap['Project']||''],
+    ['Meeting No.', infoMap['Meeting No.']||infoMap['Meeting No']||''],
+    ['Date', infoMap['Date']||'TBD'],
+    ['Location', infoMap['Location']||''],
+  ];
+  if (Object.keys(infoMap).length) {
+    html += `<div class="info-grid">`;
+    for (const [label, val] of infoFields) {
+      html += `<div class="info-cell"><div class="info-label">${label}</div><div class="info-value">${val||'—'}</div></div>`;
+    }
+    html += `</div>`;
+  }
+
+  // Render sections
+  const orangeSections = ['ACTION ITEMS STATUS CHECK', 'NEXT MEETING DETAILS'];
+  const skipSections = ['NEXT MEETING AGENDA'];
+
+  for (const sec of sections) {
+    const nameUpper = sec.name.toUpperCase();
+    if (skipSections.some(s => nameUpper.includes(s))) continue;
+    if (!sec.items.length) continue;
+
+    const isOrange = orangeSections.some(s => nameUpper.includes(s));
+    html += `<div class="section">
+      <div class="section-head ${isOrange ? 'orange' : ''}">${sec.name}</div>
+      <div class="section-body">`;
+
+    // Group action items by owner
+    if (nameUpper.includes('ACTION ITEMS')) {
+      let currentOwner = '';
+      for (const item of sec.items) {
+        const t = item.trim();
+        if (!t) continue;
+        if (/^TCI:$/i.test(t)) { currentOwner = 'tci'; html += `<div style="font-weight:bold;margin:6px 0 3px;font-size:9pt;"><span class="owner-label owner-tci">TCI</span></div>`; continue; }
+        if (/^CLIENT:$/i.test(t)) { currentOwner = 'client'; html += `<div style="font-weight:bold;margin:6px 0 3px;font-size:9pt;"><span class="owner-label owner-client">CLIENT</span></div>`; continue; }
+        if (/^ARCHITECT:$/i.test(t)) { currentOwner = 'arch'; html += `<div style="font-weight:bold;margin:6px 0 3px;font-size:9pt;"><span class="owner-label owner-arch">ARCHITECT</span></div>`; continue; }
+        if (/^SUBCONTRACTOR:$/i.test(t)) { currentOwner = 'sub'; html += `<div style="font-weight:bold;margin:6px 0 3px;font-size:9pt;"><span class="owner-label owner-sub">SUB</span></div>`; continue; }
+        if (t.startsWith('•') || t.startsWith('-')) {
+          html += `<div class="item"><span class="item-bullet">•</span><span class="item-text">${t.replace(/^[•\-]\s*/,'')}</span></div>`;
+        } else if (t) {
+          html += `<div class="item"><span class="item-bullet">•</span><span class="item-text">${t}</span></div>`;
+        }
+      }
+    } else {
+      for (const item of sec.items) {
+        const t = item.trim();
+        if (!t) continue;
+        if (t.startsWith('•') || t.startsWith('-')) {
+          html += `<div class="item"><span class="item-bullet">•</span><span class="item-text">${t.replace(/^[•\-]\s*/,'')}</span></div>`;
+        } else if (t.match(/^[A-Z]+:/)) {
+          html += `<div style="font-weight:bold;margin:4px 0 2px;font-size:9pt;">${t}</div>`;
+        } else {
+          html += `<div class="item"><span class="item-bullet">•</span><span class="item-text">${t}</span></div>`;
+        }
+      }
+    }
+
+    html += `</div></div>`;
+  }
+
+  html += `<div class="footer">
+    <span>Total Construction, Inc. — For internal use and meeting distribution</span>
+    <span>Generated: ${today}</span>
+  </div></div></body></html>`;
+
+  // Open in modal
+  const modal = document.getElementById('pdf-modal');
+  const frame = document.getElementById('pdf-frame');
+  document.getElementById('pdf-modal-bar').querySelector('span').textContent = 'Next Meeting Agenda — Print or Save as PDF';
+  frame.srcdoc = html;
+  modal.classList.add('open');
+}
+
+function downloadWord() {
+  const raw = document.getElementById('out').textContent.trim();
+  if (!raw || raw.length < 30) return;
+
+  const today = new Date().toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'});
+  const lines = raw.split('\n');
+  let body = '';
+  let inAttendees = false;
+
+  for (let i = 0; i < lines.length; i++) {
+    const t = lines[i].trim();
+    if (!t) { body += '<p style="margin:2px 0">&nbsp;</p>'; inAttendees = false; continue; }
+
+    if (/^={2,}/.test(t)) {
+      inAttendees = false;
+      const title = t.replace(/=/g,'').trim();
+      if (!title) continue;
+      const isAttSec = /attendees/i.test(title);
+      if (isAttSec) inAttendees = true;
+      body += `<p style="background:#D9D9D9;font-weight:bold;font-size:10.5pt;padding:5px 8px;margin:12px 0 4px;">${title}</p>`;
+
+    } else if (/^ITEM\s*\|/.test(t)) {
+      inAttendees = false;
+      const p = t.split('|').map(s=>s.trim());
+      body += `<table style="width:100%;border-collapse:collapse;margin:4px 0 0;font-size:8.5pt;">
+        <tr style="background:#F2F2F2;"><th style="border:1px solid #CCC;padding:3px 5px;width:6%">No.</th><th style="border:1px solid #CCC;padding:3px 5px;width:9%">Origin</th><th style="border:1px solid #CCC;padding:3px 5px;width:36%">Title</th><th style="border:1px solid #CCC;padding:3px 5px;width:19%">Assignment</th><th style="border:1px solid #CCC;padding:3px 5px;width:12%">Due Date</th><th style="border:1px solid #CCC;padding:3px 5px;width:10%">Priority</th><th style="border:1px solid #CCC;padding:3px 5px;width:8%">Status</th></tr>
+        <tr><td style="border:1px solid #CCC;padding:3px 5px">${p[1]||''}</td><td style="border:1px solid #CCC;padding:3px 5px">${p[2]||''}</td><td style="border:1px solid #CCC;padding:3px 5px">${p[3]||''}</td><td style="border:1px solid #CCC;padding:3px 5px">${p[4]||''}</td><td style="border:1px solid #CCC;padding:3px 5px">${p[5]||''}</td><td style="border:1px solid #CCC;padding:3px 5px">${p[6]||''}</td><td style="border:1px solid #CCC;padding:3px 5px">${p[7]||''}</td></tr>
+      </table>`;
+
+    } else if (/^DESC\s*\|/.test(t)) {
+      body += `<p style="font-size:9pt;padding:4px 8px;margin:0;border:1px solid #CCC;border-top:none;">${t.replace(/^DESC\s*\|\s*/,'')}</p>`;
+
+    } else if (/^OFFICIAL\s*\|/.test(t)) {
+      const bullets = t.replace(/^OFFICIAL\s*\|\s*/,'').split('•').filter(b=>b.trim()).map(b=>`<li style="margin:2px 0">${b.trim()}</li>`).join('');
+      body += `<div style="font-size:9pt;padding:6px 8px;margin:0 0 8px;border:1px solid #CCC;border-top:none;"><strong style="display:block;margin-bottom:3px;">Official Documented Meeting Minutes</strong><ul style="margin:0;padding-left:16px">${bullets}</ul></div>`;
+
+    } else if (inAttendees && t.includes('|') && !/^Name/.test(t)) {
+      const p = t.split('|').map(s=>s.trim());
+      const absent = (p[3]||'').toLowerCase().includes('absent');
+      // open table on first attendee row
+      if (!body.endsWith('</tr>\n      </table>') && !body.includes('<th style="border:1px solid #CCC;padding:4px 7px;font-size:9pt;">Name</th>')) {
+        body += `<table style="width:100%;border-collapse:collapse;margin:4px 0;font-size:9pt;"><tr style="background:#F2F2F2;"><th style="border:1px solid #CCC;padding:4px 7px">Name</th><th style="border:1px solid #CCC;padding:4px 7px">Company</th><th style="border:1px solid #CCC;padding:4px 7px">Role</th><th style="border:1px solid #CCC;padding:4px 7px">Attendance</th></tr>`;
+      }
+      body += `<tr><td style="border:1px solid #CCC;padding:4px 7px">${p[0]||''}</td><td style="border:1px solid #CCC;padding:4px 7px">${p[1]||''}</td><td style="border:1px solid #CCC;padding:4px 7px">${p[2]||''}</td><td style="border:1px solid #CCC;padding:4px 7px;${absent?'color:#CC0000;font-weight:bold':''}">${p[3]||''}</td></tr>`;
+      // peek ahead — close table if next non-empty line is not a pipe row
+      let next = '';
+      for (let j = i+1; j < lines.length; j++) { if (lines[j].trim()) { next = lines[j].trim(); break; } }
+      if (!next.includes('|') || /^={2,}/.test(next) || /^ITEM/.test(next)) body += '</table>';
+
+    } else if (/^(TCI|CLIENT|ARCHITECT|SUBCONTRACTOR)\s*\|/.test(t)) {
+      const p = t.split('|').map(s=>s.trim());
+      const owner = p[0];
+      const clr = {TCI:'#E8500A',CLIENT:'#1F497D',ARCHITECT:'#1A7A4A',SUBCONTRACTOR:'#7B4FA6'}[owner]||'#555';
+      const action = p.length > 3 ? p[2] : p[1];
+      const due = p.length > 3 ? p[3] : p[2];
+      body += `<p style="margin:3px 0;font-size:9pt;padding:3px 6px;border-bottom:1px solid #F0F0F0"><span style="background:${clr};color:#FFF;padding:1px 6px;border-radius:3px;font-size:7.5pt;font-weight:bold;margin-right:5px">${owner}</span>${action} <span style="color:#888;font-size:8pt">— ${due}</span></p>`;
+
+    } else if (t.startsWith('•') || t.startsWith('-')) {
+      body += `<p style="margin:2px 0 2px 14px;font-size:9.5pt">• ${t.replace(/^[•\-]\s*/,'')}</p>`;
+
+    } else {
+      const m = t.match(/^([A-Za-z][^:]{0,30}):\s*(.+)/);
+      if (m) body += `<p style="margin:3px 0;font-size:9.5pt"><strong>${m[1]}:</strong> ${m[2]}</p>`;
+      else body += `<p style="margin:3px 0;font-size:9.5pt">${t}</p>`;
+    }
+  }
+
+  const html = `<!DOCTYPE html>
+<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">
+<head><meta charset="UTF-8"><meta name=ProgId content=Word.Document>
+<style>body{font-family:Arial,sans-serif;font-size:11pt;margin:1in;color:#1A1A1A}table{border-collapse:collapse;width:100%}p{margin:3px 0}</style>
+</head><body>
+<table style="width:100%;margin-bottom:14px;border-bottom:2px solid #E8500A;padding-bottom:8px;">
+<tr><td style="vertical-align:middle"><span style="font-size:26pt;font-weight:bold;color:#E8500A">TCI</span>&nbsp;&nbsp;<span style="font-size:9.5pt;color:#444">Total Construction, Inc. | 625 West Ridge Pike, Suite 104, Conshohocken, PA 19428</span></td>
+<td style="text-align:right;font-size:8.5pt;color:#444;vertical-align:top">Prepared by: Total Construction, Inc.<br>${today}</td></tr></table>
+${body}
+<p style="margin-top:22px;border-top:1px solid #CCC;padding-top:8px;font-size:8.5pt;color:#666;font-style:italic">These meeting minutes are believed to be an accurate reflection of those items discussed and the conclusions that were reached during the referenced meeting. Please contact Total Construction, Inc. if there are any discrepancies or questions with the content of these minutes.</p>
+</body></html>`;
+
+  const blob = new Blob([html], {type:'application/msword'});
+  const url = URL.createObjectURL(blob);
+  const a = window.document.createElement('a');
+  a.href = url;
+  a.download = 'TCI_OAC_Minutes_' + new Date().toISOString().split('T')[0] + '.doc';
+  window.document.body.appendChild(a); a.click();
+  window.document.body.removeChild(a); URL.revokeObjectURL(url);
+  setStatus('Word file downloaded — open in Word to edit and distribute');
 }
 
 function closeModal() {
