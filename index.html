@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>TCI Meeting Minutes</title>
+<script src="https://cdn.jsdelivr.net/npm/docx@9.5.1/dist/index.iife.js"></script>
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=IBM+Plex+Mono&display=swap');
 *{box-sizing:border-box;margin:0;padding:0;}
@@ -260,29 +261,33 @@ Output ONLY the formatted minutes. No preamble.`;
   btn.textContent = '⚡ Generate Minutes';
 }
 
-// ── PDF BUILDER ───────────────────────────────────────────────────────────────
-function buildPDFHtml(rawText) {
-  const lines = rawText.split('\n');
-  const today = new Date().toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'});
+// ── SHARED MINUTES PARSER (used by both PDF and Word so they can't drift) ─────
+const DEFAULT_OVERVIEW = 'The below minutes are meant to accurately reflect the topics and conversations from this project meeting. Should you request modifications or additions be made to these minutes, kindly respond within 5 business days of distribution. Otherwise, these minutes will stand as an accurate record of the meeting.';
+const DISCLAIMER = 'These meeting minutes are believed to be an accurate reflection of those items discussed and the conclusions that were reached during the referenced meeting. Please contact Total Construction, Inc. if there are any discrepancies or questions with the content of these minutes.';
+const PARTY_ORDER = ['TCI','CLIENT','ARCHITECT','SUBCONTRACTOR'];
+const PARTY_COLORS = { TCI: '#E8500A', CLIENT: '#1F497D', ARCHITECT: '#1A7A4A', SUBCONTRACTOR: '#7B4FA6' };
+const PARTY_LABELS = { TCI: 'TCI — Total Construction', CLIENT: 'Client / Owner', ARCHITECT: 'Architect / Engineer', SUBCONTRACTOR: 'Subcontractors' };
+const INFO_SECTIONS = ['MEETING INFORMATION','OVERVIEW','SCHEDULED ATTENDEES'];
+const ACTION_SECTIONS = ['ACTION ITEMS SUMMARY','ACTION ITEMS'];
 
-  // Parse structured data
-  let sections = [];
+function parseMinutes(rawText) {
+  const lines = String(rawText || '').split('\n');
+  const sections = [];
+  const meetingInfo = {};
+  const attendees = [];   // each = [name, company, role, attendance]
+  let overview = '';
   let currentSection = null;
   let currentItem = null;
-  let meetingInfo = {};
-  let attendees = [];
-  let overview = '';
 
   for (const line of lines) {
-    const t = line.trim();
+    let t = line.trim();
     if (!t) continue;
 
     if (/^===/.test(t)) {
       if (currentItem && currentSection) currentSection.items.push(currentItem);
       currentItem = null;
       if (currentSection) sections.push(currentSection);
-      const name = t.replace(/=/g,'').trim();
-      currentSection = { name, items: [], raw: [] };
+      currentSection = { name: t.replace(/=/g,'').trim(), items: [], raw: [] };
       continue;
     }
 
@@ -297,32 +302,79 @@ function buildPDFHtml(rawText) {
       overview += (overview ? ' ' : '') + t;
 
     } else if (sName === 'SCHEDULED ATTENDEES') {
-      if (!t.startsWith('Name')) attendees.push(t);
+      if (/^Name\s*\|/i.test(t)) continue;           // header line
+      attendees.push(t.split('|').map(s => s.trim()));
 
-    } else if (t.startsWith('ITEM |')) {
+    } else if (/^ITEM\s*\|/.test(t)) {
       if (currentItem) currentSection.items.push(currentItem);
-      const parts = t.split('|').map(s=>s.trim());
+      const parts = t.split('|').map(s => s.trim());
       currentItem = {
         no: parts[1]||'', origin: parts[2]||'', title: parts[3]||'',
         assignment: parts[4]||'', due: parts[5]||'', priority: parts[6]||'', status: parts[7]||'Open',
         desc: '', official: ''
       };
-    } else if (t.startsWith('DESC |')) {
-      if (currentItem) currentItem.desc += t.replace('DESC |','').trim() + ' ';
-    } else if (t.startsWith('OFFICIAL |')) {
-      if (currentItem) currentItem.official += t.replace('OFFICIAL |','').trim() + ' ';
+    } else if (/^DESC\s*\|/.test(t)) {
+      if (currentItem) currentItem.desc += t.replace(/^DESC\s*\|\s*/,'') + ' ';
+    } else if (/^OFFICIAL\s*\|/.test(t)) {
+      if (currentItem) currentItem.official += t.replace(/^OFFICIAL\s*\|\s*/,'') + ' ';
     } else {
-      if (currentItem) currentItem.official += t + ' ';
+      // Bullet lines on their own lines after OFFICIAL belong to that item
+      if (currentItem) currentItem.official += t.replace(/^[-*]\s+/, '• ') + ' ';
       else currentSection.raw.push(t);
     }
   }
   if (currentItem && currentSection) currentSection.items.push(currentItem);
   if (currentSection) sections.push(currentSection);
 
-  // Extract project title for header
+  return { meetingInfo, overview, attendees, sections };
+}
+
+function splitBullets(s) {
+  return String(s || '').trim().split(/\s*•\s*/).filter(Boolean);
+}
+
+function minutesDocTitle(meetingInfo) {
   const projectName = meetingInfo['Project'] || '';
   const meetingNo = meetingInfo['Meeting No'] || meetingInfo['Meeting No.'] || '';
-  const docTitle = projectName ? `${projectName} — OAC Meeting Minutes${meetingNo ? ': ' + meetingNo : ''}` : 'OAC Meeting Minutes';
+  return projectName ? `${projectName} — OAC Meeting Minutes${meetingNo ? ': ' + meetingNo : ''}` : 'OAC Meeting Minutes';
+}
+
+function findActionSection(sections) {
+  return sections.find(s => ACTION_SECTIONS.includes(s.name.toUpperCase())) ||
+         sections.find(s => ACTION_SECTIONS.some(a => s.name.toUpperCase().includes(a)));
+}
+
+// Topic sections in the AI's order — excludes info sections and the action summary
+function topicSections(sections) {
+  const actionSection = findActionSection(sections);
+  return sections.filter(s => {
+    const n = s.name.toUpperCase();
+    if (INFO_SECTIONS.includes(n) || ACTION_SECTIONS.includes(n) || s === actionSection) return false;
+    return s.items.length || s.raw.length;
+  });
+}
+
+function parseActionItems(section) {
+  const groups = { TCI: [], CLIENT: [], ARCHITECT: [], SUBCONTRACTOR: [] };
+  const other = [];
+  for (const line of (section ? section.raw : [])) {
+    const t = line.trim();
+    if (!t) continue;
+    const m = t.match(/^(TCI|CLIENT|ARCHITECT|SUBCONTRACTOR)\s*\|/i);
+    if (!m) { other.push(t); continue; }
+    const party = m[1].toUpperCase();
+    const parts = t.split('|').map(s => s.trim());
+    if (party === 'SUBCONTRACTOR') groups.SUBCONTRACTOR.push({ sub: parts[1]||'', action: parts[2]||'', due: parts[3]||'TBD' });
+    else groups[party].push({ action: parts[1]||'', due: parts[2]||'TBD' });
+  }
+  return { groups, other };
+}
+
+// ── PDF BUILDER ───────────────────────────────────────────────────────────────
+function buildPDFHtml(rawText) {
+  const today = new Date().toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'});
+  const { meetingInfo, overview, attendees, sections } = parseMinutes(rawText);
+  const docTitle = minutesDocTitle(meetingInfo);
 
   // Build HTML
   let html = `<!DOCTYPE html><html><head><meta charset="UTF-8">
@@ -423,7 +475,7 @@ function buildPDFHtml(rawText) {
 
   // Overview
   html += `<table class="meta-table">
-    <tr><td class="label">Overview</td><td>${overview || 'The below minutes are meant to accurately reflect the topics and conversations from this project meeting. Should you request modifications or additions be made to these minutes, kindly respond within 5 business days of distribution. Otherwise, these minutes will stand as an accurate record of the meeting.'}</td></tr>
+    <tr><td class="label">Overview</td><td>${overview || DEFAULT_OVERVIEW}</td></tr>
     <tr><td class="label">Notes</td><td>&nbsp;</td></tr>
     <tr><td class="label">Attachments</td><td>&nbsp;</td></tr>
   </table>`;
@@ -433,27 +485,22 @@ function buildPDFHtml(rawText) {
     html += `<div class="att-section">
       <div class="att-title">Scheduled Attendees</div>
       <table class="att-table">
-        <tr><th>Name</th><th>Company</th><th>Phone Number</th><th>Email</th><th>Attendance</th></tr>`;
-    for (const att of attendees) {
-      const parts = att.split('|').map(s=>s.trim());
+        <tr><th style="width:27%">Name</th><th style="width:31%">Company</th><th style="width:24%">Role</th><th style="width:18%">Attendance</th></tr>`;
+    for (const parts of attendees) {
+      const absent = /absent/i.test(parts[3]||'');
       html += `<tr>
         <td>${parts[0]||''}</td>
         <td>${parts[1]||''}</td>
-        <td>${parts[4]||''}</td>
-        <td>${parts[3]||''}</td>
-        <td>${parts[3]||parts[2]||''}</td>
+        <td>${parts[2]||''}</td>
+        <td${absent ? ' style="color:#CC0000;font-weight:bold;"' : ''}>${parts[3]||''}</td>
       </tr>`;
     }
     html += `</table></div>`;
   }
 
-  // Content sections
-  const skipSections = ['MEETING INFORMATION','OVERVIEW','SCHEDULED ATTENDEES'];
-  const actionSections = ['ACTION ITEMS SUMMARY','ACTION ITEMS'];
-  for (const section of sections) {
-    if (skipSections.includes(section.name.toUpperCase())) continue;
-    if (!section.items.length && !section.raw.length) continue;
-
+  // Content sections — skips info sections AND the Action Items Summary
+  // (the summary is rendered once below as the formatted dark-bar table)
+  for (const section of topicSections(sections)) {
     html += `<div class="section-title">${section.name}</div>`;
 
     if (section.items.length) {
@@ -493,38 +540,16 @@ function buildPDFHtml(rawText) {
   }
 
   // Action Items Summary Section
-  const actionSection = sections.find(s => actionSections.some(a => s.name.toUpperCase().includes(a)));
+  const actionSection = findActionSection(sections);
   if (actionSection && actionSection.raw.length) {
     html += `<div class="section-title" style="background:#111820;color:#FFF;padding:8px 10px;margin-top:18px;border:none;">
       ACTION ITEMS SUMMARY
     </div>`;
 
     // Group by party
-    const parties = { TCI: [], CLIENT: [], ARCHITECT: [], SUBCONTRACTOR: [] };
-    const otherItems = [];
-
-    for (const line of actionSection.raw) {
-      const t = line.trim();
-      if (!t) continue;
-      if (/^TCI\s*\|/i.test(t)) {
-        const parts = t.split('|').map(s=>s.trim());
-        parties.TCI.push({ action: parts[1]||'', due: parts[2]||'TBD' });
-      } else if (/^CLIENT\s*\|/i.test(t)) {
-        const parts = t.split('|').map(s=>s.trim());
-        parties.CLIENT.push({ action: parts[1]||'', due: parts[2]||'TBD' });
-      } else if (/^ARCHITECT\s*\|/i.test(t)) {
-        const parts = t.split('|').map(s=>s.trim());
-        parties.ARCHITECT.push({ action: parts[1]||'', due: parts[2]||'TBD' });
-      } else if (/^SUBCONTRACTOR\s*\|/i.test(t)) {
-        const parts = t.split('|').map(s=>s.trim());
-        parties.SUBCONTRACTOR.push({ sub: parts[1]||'', action: parts[2]||'', due: parts[3]||'TBD' });
-      } else {
-        otherItems.push(t);
-      }
-    }
-
-    const partyColors = { TCI: '#E8500A', CLIENT: '#1F497D', ARCHITECT: '#1A7A4A', SUBCONTRACTOR: '#7B4FA6' };
-    const partyLabels = { TCI: 'TCI — Total Construction', CLIENT: 'Client / Owner', ARCHITECT: 'Architect / Engineer', SUBCONTRACTOR: 'Subcontractors' };
+    const { groups: parties, other: otherItems } = parseActionItems(actionSection);
+    const partyColors = PARTY_COLORS;
+    const partyLabels = PARTY_LABELS;
 
     html += `<table style="width:100%;border-collapse:collapse;margin-bottom:10px;">
       <tr>
@@ -577,7 +602,7 @@ function buildPDFHtml(rawText) {
   }
 
   // Footer
-  html += `<div class="footer-note">These meeting minutes are believed to be an accurate reflection of those items discussed and the conclusions that were reached during the referenced meeting. Please contact Total Construction, Inc. if there are any discrepancies or questions with the content of these minutes.</div>
+  html += `<div class="footer-note">${DISCLAIMER}</div>
   <div class="footer-bar"><span>Total Construction, Inc.</span><span>Printed On: ${today}</span></div>
   </div></body></html>`;
 
@@ -865,93 +890,256 @@ function openAgendaPDF(agendaText) {
   modal.classList.add('open');
 }
 
-function downloadWord() {
-  const raw = document.getElementById('out').textContent.trim();
-  if (!raw || raw.length < 30) return;
+// ── WORD (.docx) BUILDER — native Word tables/paragraphs via docx.js ─────────
+const WORD_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
+function buildWordDoc(rawText) {
+  const D = window.docx;
+  const { meetingInfo, overview, attendees, sections } = parseMinutes(rawText);
   const today = new Date().toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'});
-  const lines = raw.split('\n');
-  let body = '';
-  let inAttendees = false;
 
-  for (let i = 0; i < lines.length; i++) {
-    const t = lines[i].trim();
-    if (!t) { body += '<p style="margin:2px 0">&nbsp;</p>'; inAttendees = false; continue; }
+  // Letter page, 0.6" margins
+  const PAGE_W = 12240, PAGE_H = 15840, MARGIN = 864;
+  const CW = PAGE_W - 2 * MARGIN;                       // 10512 DXA content width
+  const GREY = 'CCCCCC', HEAD_FILL = 'F2F2F2', TEXT = '1A1A1A';
+  const hex = c => String(c).replace('#','').toUpperCase();
 
-    if (/^={2,}/.test(t)) {
-      inAttendees = false;
-      const title = t.replace(/=/g,'').trim();
-      if (!title) continue;
-      const isAttSec = /attendees/i.test(title);
-      if (isAttSec) inAttendees = true;
-      body += `<p style="background:#D9D9D9;font-weight:bold;font-size:10.5pt;padding:5px 8px;margin:12px 0 4px;">${title}</p>`;
+  const LINE = { style: D.BorderStyle.SINGLE, size: 4, color: GREY };
+  const NONE = { style: D.BorderStyle.NONE, size: 0, color: 'FFFFFF' };
+  const GRID = { top: LINE, bottom: LINE, left: LINE, right: LINE, insideHorizontal: LINE, insideVertical: LINE };
+  const NO_GRID = { top: NONE, bottom: NONE, left: NONE, right: NONE, insideHorizontal: NONE, insideVertical: NONE };
+  const CELL_BORDERS = { top: LINE, bottom: LINE, left: LINE, right: LINE };
+  const CELL_MARGINS = { top: 70, bottom: 70, left: 110, right: 110 };
 
-    } else if (/^ITEM\s*\|/.test(t)) {
-      inAttendees = false;
-      const p = t.split('|').map(s=>s.trim());
-      body += `<table style="width:100%;border-collapse:collapse;margin:4px 0 0;font-size:8.5pt;">
-        <tr style="background:#F2F2F2;"><th style="border:1px solid #CCC;padding:3px 5px;width:6%">No.</th><th style="border:1px solid #CCC;padding:3px 5px;width:9%">Origin</th><th style="border:1px solid #CCC;padding:3px 5px;width:36%">Title</th><th style="border:1px solid #CCC;padding:3px 5px;width:19%">Assignment</th><th style="border:1px solid #CCC;padding:3px 5px;width:12%">Due Date</th><th style="border:1px solid #CCC;padding:3px 5px;width:10%">Priority</th><th style="border:1px solid #CCC;padding:3px 5px;width:8%">Status</th></tr>
-        <tr><td style="border:1px solid #CCC;padding:3px 5px">${p[1]||''}</td><td style="border:1px solid #CCC;padding:3px 5px">${p[2]||''}</td><td style="border:1px solid #CCC;padding:3px 5px">${p[3]||''}</td><td style="border:1px solid #CCC;padding:3px 5px">${p[4]||''}</td><td style="border:1px solid #CCC;padding:3px 5px">${p[5]||''}</td><td style="border:1px solid #CCC;padding:3px 5px">${p[6]||''}</td><td style="border:1px solid #CCC;padding:3px 5px">${p[7]||''}</td></tr>
-      </table>`;
+  // Column widths in DXA from percentages; last column absorbs rounding so they sum to CW
+  const cols = pcts => {
+    const w = pcts.map(p => Math.round(CW * p / 100));
+    w[w.length - 1] += CW - w.reduce((a, b) => a + b, 0);
+    return w;
+  };
 
-    } else if (/^DESC\s*\|/.test(t)) {
-      body += `<p style="font-size:9pt;padding:4px 8px;margin:0;border:1px solid #CCC;border-top:none;">${t.replace(/^DESC\s*\|\s*/,'')}</p>`;
+  const run = (text, o = {}) => {
+    const opts = { text: String(text == null ? '' : text), font: 'Arial', size: o.size || 17, color: o.color || TEXT };
+    if (o.bold) opts.bold = true;
+    if (o.italics) opts.italics = true;
+    return new D.TextRun(opts);
+  };
+  const P = (runs, o = {}) => {
+    const opts = { children: [].concat(runs), spacing: { before: o.before || 0, after: o.after || 0 } };
+    if (o.align) opts.alignment = o.align;
+    if (o.keepNext) opts.keepNext = true;
+    if (o.border) opts.border = o.border;
+    if (o.shading) opts.shading = o.shading;
+    if (o.indent) opts.indent = o.indent;
+    if (o.tabStops) opts.tabStops = o.tabStops;
+    return new D.Paragraph(opts);
+  };
+  const spacer = (h = 160) => new D.Paragraph({ children: [], spacing: { before: 0, after: 0, line: h, lineRule: D.LineRuleType.EXACT } });
+  const bullet = (text, o = {}) => P(run('•  ' + text, { size: o.size || 17 }), { indent: { left: 200, hanging: 200 }, after: 30, keepNext: o.keepNext });
 
-    } else if (/^OFFICIAL\s*\|/.test(t)) {
-      const bullets = t.replace(/^OFFICIAL\s*\|\s*/,'').split('•').filter(b=>b.trim()).map(b=>`<li style="margin:2px 0">${b.trim()}</li>`).join('');
-      body += `<div style="font-size:9pt;padding:6px 8px;margin:0 0 8px;border:1px solid #CCC;border-top:none;"><strong style="display:block;margin-bottom:3px;">Official Documented Meeting Minutes</strong><ul style="margin:0;padding-left:16px">${bullets}</ul></div>`;
+  const cell = (children, width, o = {}) => {
+    const opts = {
+      children: [].concat(children),
+      width: { size: width, type: D.WidthType.DXA },
+      margins: o.margins || CELL_MARGINS,
+      borders: o.borders || CELL_BORDERS,
+      verticalAlign: o.vAlign || D.VerticalAlign.TOP,
+    };
+    if (o.fill) opts.shading = { fill: o.fill, type: D.ShadingType.CLEAR, color: 'auto' };
+    if (o.span) opts.columnSpan = o.span;
+    return new D.TableCell(opts);
+  };
+  const row = (cells, o = {}) => new D.TableRow({ children: cells, cantSplit: o.cantSplit !== false, tableHeader: !!o.header });
+  const table = (widths, rows, o = {}) => new D.Table({
+    width: { size: CW, type: D.WidthType.DXA },
+    columnWidths: widths,
+    layout: D.TableLayoutType.FIXED,
+    borders: o.borders || GRID,
+    rows,
+  });
+  const headerRow = (labels, widths, size = 17, repeat = true) =>
+    row(labels.map((l, i) => cell(P(run(l, { bold: true, size }), { keepNext: true }), widths[i], { fill: HEAD_FILL })), { header: repeat });
 
-    } else if (inAttendees && t.includes('|') && !/^Name/.test(t)) {
-      const p = t.split('|').map(s=>s.trim());
-      const absent = (p[3]||'').toLowerCase().includes('absent');
-      // open table on first attendee row
-      if (!body.endsWith('</tr>\n      </table>') && !body.includes('<th style="border:1px solid #CCC;padding:4px 7px;font-size:9pt;">Name</th>')) {
-        body += `<table style="width:100%;border-collapse:collapse;margin:4px 0;font-size:9pt;"><tr style="background:#F2F2F2;"><th style="border:1px solid #CCC;padding:4px 7px">Name</th><th style="border:1px solid #CCC;padding:4px 7px">Company</th><th style="border:1px solid #CCC;padding:4px 7px">Role</th><th style="border:1px solid #CCC;padding:4px 7px">Attendance</th></tr>`;
+  const children = [];
+
+  // a) Header: orange TCI box | address | project — grey bottom border only
+  const hdrW = [1300, 4400, CW - 5700];
+  const hdrBottom = { style: D.BorderStyle.SINGLE, size: 12, color: GREY };
+  const hdrBorders = { top: NONE, left: NONE, right: NONE, bottom: hdrBottom };
+  const projNo = meetingInfo['Project No.'] || meetingInfo['Project No'] || '';
+  const rightParas = [];
+  if (meetingInfo['Project']) rightParas.push(P(run(`Project: ${projNo} ${meetingInfo['Project']}`.replace(/\s+/g, ' ').trim(), { bold: true, size: 18 }), { align: D.AlignmentType.RIGHT, after: 20 }));
+  rightParas.push(P(run(meetingInfo['Location'] || '', { size: 16, color: '444444' }), { align: D.AlignmentType.RIGHT }));
+  children.push(table(hdrW, [row([
+    cell(P(run('TCI', { bold: true, size: 44, color: 'FFFFFF' }), { align: D.AlignmentType.CENTER }), hdrW[0],
+      { fill: 'E8500A', borders: hdrBorders, vAlign: D.VerticalAlign.CENTER, margins: { top: 80, bottom: 80, left: 100, right: 100 } }),
+    cell([
+      P(run('Total Construction, Inc.', { bold: true, size: 16 }), { after: 20 }),
+      P(run('625 West Ridge Pike, Building D, Suite 104', { size: 16, color: '444444' }), { after: 20 }),
+      P(run('Conshohocken, Pennsylvania 19428', { size: 16, color: '444444' })),
+    ], hdrW[1], { borders: hdrBorders, vAlign: D.VerticalAlign.CENTER, margins: { top: 60, bottom: 140, left: 240, right: 100 } }),
+    cell(rightParas, hdrW[2], { borders: hdrBorders, margins: { top: 60, bottom: 140, left: 100, right: 0 } }),
+  ])], { borders: NO_GRID }));
+
+  // b) Title
+  children.push(P(run(minutesDocTitle(meetingInfo), { bold: true, size: 30 }), { align: D.AlignmentType.CENTER, before: 280, after: 240 }));
+
+  // c) Meeting info table (15/35/15/35)
+  const infoW = cols([15, 35, 15, 35]);
+  const label = (t, w) => cell(P(run(t, { bold: true })), w);
+  const value = (t, w) => cell(P(run(t || '')), w);
+  children.push(table(infoW, [
+    row([label('Meeting Date', infoW[0]), value(meetingInfo['Date'], infoW[1]), label('Meeting Time', infoW[2]), value(meetingInfo['Time'], infoW[3])]),
+    row([label('Meeting Location', infoW[0]), value(meetingInfo['Location'], infoW[1]), label('Prepared By', infoW[2]), value(meetingInfo['Prepared by'] || 'Total Construction, Inc.', infoW[3])]),
+  ]));
+  children.push(spacer(200));
+
+  // d) Overview / Notes / Attachments (15/85)
+  const ovW = cols([15, 85]);
+  children.push(table(ovW, [
+    row([label('Overview', ovW[0]), value(overview || DEFAULT_OVERVIEW, ovW[1])]),
+    row([label('Notes', ovW[0]), value('', ovW[1])]),
+    row([label('Attachments', ovW[0]), value('', ovW[1])]),
+  ]));
+  children.push(spacer(200));
+
+  // e) Scheduled Attendees — ONE table, ONE header row
+  if (attendees.length) {
+    children.push(P(run('Scheduled Attendees', { bold: true, size: 22 }), { before: 80, after: 120, keepNext: true }));
+    const attW = cols([27, 31, 24, 18]);
+    const attRows = [headerRow(['Name', 'Company', 'Role', 'Attendance'], attW)];
+    for (const p of attendees) {
+      const absent = /absent/i.test(p[3] || '');
+      attRows.push(row([
+        value(p[0], attW[0]), value(p[1], attW[1]), value(p[2], attW[2]),
+        cell(P(run(p[3] || '', absent ? { bold: true, color: 'CC0000' } : {})), attW[3]),
+      ]));
+    }
+    children.push(table(attW, attRows));
+    children.push(spacer(200));
+  }
+
+  // f) Topic sections, in the AI's order
+  const itemW = cols([6, 9, 33, 19, 12, 10, 11]);
+  const ITEM_LABELS = ['No.', 'Mtg Origin', 'Title', 'Assignment', 'Due Date', 'Priority', 'Status'];
+  const sectionTitle = name => P(run(name, { bold: true, size: 22 }), {
+    before: 280, after: 120, keepNext: true,
+    border: { bottom: { style: D.BorderStyle.SINGLE, size: 6, color: GREY, space: 4 } },
+  });
+
+  for (const section of topicSections(sections)) {
+    children.push(sectionTitle(section.name));
+
+    if (section.items.length) {
+      for (const item of section.items) {
+        const vals = [item.no, item.origin, item.title, item.assignment, item.due, item.priority, item.status];
+        const rows = [
+          headerRow(ITEM_LABELS, itemW, 16, false),   // don't repeat the item column header when the description box continues on the next page
+          row(vals.map((v, i) => cell(P(run(v, { size: 16 }), { keepNext: true }), itemW[i]))),
+        ];
+        const descB = splitBullets(item.desc);
+        const offB = splitBullets(item.official);
+        if (descB.length || offB.length) {
+          const box = [];
+          descB.forEach(b => box.push(bullet(b)));
+          if (offB.length) {
+            box.push(P(run('Official Documented Meeting Minutes', { bold: true }), { before: descB.length ? 100 : 0, after: 40 }));
+            offB.forEach(b => box.push(bullet(b)));
+          }
+          // Full-width box as a merged row of the same table → exactly the same width
+          rows.push(row([cell(box, CW, { span: 7, margins: { top: 90, bottom: 90, left: 160, right: 160 } })], { cantSplit: false }));
+        }
+        children.push(table(itemW, rows));
+        children.push(spacer(200));
       }
-      body += `<tr><td style="border:1px solid #CCC;padding:4px 7px">${p[0]||''}</td><td style="border:1px solid #CCC;padding:4px 7px">${p[1]||''}</td><td style="border:1px solid #CCC;padding:4px 7px">${p[2]||''}</td><td style="border:1px solid #CCC;padding:4px 7px;${absent?'color:#CC0000;font-weight:bold':''}">${p[3]||''}</td></tr>`;
-      // peek ahead — close table if next non-empty line is not a pipe row
-      let next = '';
-      for (let j = i+1; j < lines.length; j++) { if (lines[j].trim()) { next = lines[j].trim(); break; } }
-      if (!next.includes('|') || /^={2,}/.test(next) || /^ITEM/.test(next)) body += '</table>';
-
-    } else if (/^(TCI|CLIENT|ARCHITECT|SUBCONTRACTOR)\s*\|/.test(t)) {
-      const p = t.split('|').map(s=>s.trim());
-      const owner = p[0];
-      const clr = {TCI:'#E8500A',CLIENT:'#1F497D',ARCHITECT:'#1A7A4A',SUBCONTRACTOR:'#7B4FA6'}[owner]||'#555';
-      const action = p.length > 3 ? p[2] : p[1];
-      const due = p.length > 3 ? p[3] : p[2];
-      body += `<p style="margin:3px 0;font-size:9pt;padding:3px 6px;border-bottom:1px solid #F0F0F0"><span style="background:${clr};color:#FFF;padding:1px 6px;border-radius:3px;font-size:7.5pt;font-weight:bold;margin-right:5px">${owner}</span>${action} <span style="color:#888;font-size:8pt">— ${due}</span></p>`;
-
-    } else if (t.startsWith('•') || t.startsWith('-')) {
-      body += `<p style="margin:2px 0 2px 14px;font-size:9.5pt">• ${t.replace(/^[•\-]\s*/,'')}</p>`;
-
     } else {
-      const m = t.match(/^([A-Za-z][^:]{0,30}):\s*(.+)/);
-      if (m) body += `<p style="margin:3px 0;font-size:9.5pt"><strong>${m[1]}:</strong> ${m[2]}</p>`;
-      else body += `<p style="margin:3px 0;font-size:9.5pt">${t}</p>`;
+      children.push(table([CW], [row([cell(section.raw.map(t => P(run(t), { after: 30 })), CW, { margins: { top: 90, bottom: 90, left: 160, right: 160 } })], { cantSplit: false })]));
+      children.push(spacer(200));
     }
   }
 
-  const html = `<!DOCTYPE html>
-<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">
-<head><meta charset="UTF-8"><meta name=ProgId content=Word.Document>
-<style>body{font-family:Arial,sans-serif;font-size:11pt;margin:1in;color:#1A1A1A}table{border-collapse:collapse;width:100%}p{margin:3px 0}</style>
-</head><body>
-<table style="width:100%;margin-bottom:14px;border-bottom:2px solid #E8500A;padding-bottom:8px;">
-<tr><td style="vertical-align:middle"><span style="font-size:26pt;font-weight:bold;color:#E8500A">TCI</span>&nbsp;&nbsp;<span style="font-size:9.5pt;color:#444">Total Construction, Inc. | 625 West Ridge Pike, Suite 104, Conshohocken, PA 19428</span></td>
-<td style="text-align:right;font-size:8.5pt;color:#444;vertical-align:top">Prepared by: Total Construction, Inc.<br>${today}</td></tr></table>
-${body}
-<p style="margin-top:22px;border-top:1px solid #CCC;padding-top:8px;font-size:8.5pt;color:#666;font-style:italic">These meeting minutes are believed to be an accurate reflection of those items discussed and the conclusions that were reached during the referenced meeting. Please contact Total Construction, Inc. if there are any discrepancies or questions with the content of these minutes.</p>
-</body></html>`;
+  // g) Action Items Summary — exactly once
+  const actionSection = findActionSection(sections);
+  if (actionSection && actionSection.raw.length) {
+    children.push(P(run('ACTION ITEMS SUMMARY', { bold: true, size: 22, color: 'FFFFFF' }), {
+      before: 360, after: 120, keepNext: true,
+      shading: { type: D.ShadingType.CLEAR, fill: '111820', color: 'auto' },
+      border: { top: { style: D.BorderStyle.SINGLE, size: 6, color: '111820', space: 4 }, bottom: { style: D.BorderStyle.SINGLE, size: 6, color: '111820', space: 4 },
+                left: { style: D.BorderStyle.SINGLE, size: 6, color: '111820', space: 6 }, right: { style: D.BorderStyle.SINGLE, size: 6, color: '111820', space: 6 } },
+      indent: { left: 140, right: 140 },
+    }));
+    const actW = cols([30, 55, 15]);
+    const actRows = [headerRow(['Responsible Party', 'Action Item', 'Due Date'], actW)];
+    const { groups, other } = parseActionItems(actionSection);
+    let hasRows = false;
+    for (const party of PARTY_ORDER) {
+      for (const it of groups[party]) {
+        hasRows = true;
+        const second = party === 'SUBCONTRACTOR' ? it.sub : PARTY_LABELS[party];
+        actRows.push(row([
+          cell([P(run(party, { bold: true, color: hex(PARTY_COLORS[party]) }), { after: 20 }), P(run(second, { size: 16, color: '444444' }))], actW[0]),
+          value(it.action, actW[1]),
+          value(it.due || 'TBD', actW[2]),
+        ]));
+      }
+    }
+    if (!hasRows) other.forEach(t => actRows.push(row([cell(P(run(t)), CW, { span: 3 })])));
+    children.push(table(actW, actRows));
+  }
 
-  const blob = new Blob([html], {type:'application/msword'});
-  const url = URL.createObjectURL(blob);
-  const a = window.document.createElement('a');
-  a.href = url;
-  a.download = 'TCI_OAC_Minutes_' + new Date().toISOString().split('T')[0] + '.doc';
-  window.document.body.appendChild(a); a.click();
-  window.document.body.removeChild(a); URL.revokeObjectURL(url);
-  setStatus('Word file downloaded — open in Word to edit and distribute');
+  // h) Disclaimer
+  children.push(P(run(DISCLAIMER, { italics: true, size: 16, color: '444444' }), {
+    before: 400, border: { top: { style: D.BorderStyle.SINGLE, size: 6, color: GREY, space: 8 } },
+  }));
+
+  // i) Page footer: left text, right-tab "Printed On"
+  const footer = new D.Footer({ children: [
+    P([
+      run('Total Construction, Inc.', { size: 16, color: '666666' }),
+      new D.TextRun({ children: [new D.Tab(), `Printed On: ${today}`], font: 'Arial', size: 16, color: '666666' }),
+    ], { tabStops: [{ type: D.TabStopType.RIGHT, position: CW }] }),
+  ] });
+
+  return new D.Document({
+    creator: 'Total Construction, Inc.',
+    title: minutesDocTitle(meetingInfo),
+    styles: { default: { document: { run: { font: 'Arial', size: 17 } } } },
+    sections: [{
+      properties: { page: {
+        size: { width: PAGE_W, height: PAGE_H },
+        margin: { top: MARGIN, right: MARGIN, bottom: MARGIN, left: MARGIN, header: 432, footer: 432 },
+      } },
+      footers: { default: footer },
+      children,
+    }],
+  });
+}
+
+async function downloadWord() {
+  const raw = document.getElementById('out').textContent.trim();
+  if (!raw || raw.length < 30) return;
+  if (typeof window.docx === 'undefined' || !window.docx.Packer) {
+    setStatus('Word export unavailable — the docx library (cdn.jsdelivr.net) did not load. Check your connection or ad-blocker, then reload the page.');
+    return;
+  }
+  const btn = document.getElementById('wordBtn');
+  btn.disabled = true;
+  setStatus('Building Word document...');
+  try {
+    const packed = await window.docx.Packer.toBlob(buildWordDoc(raw));
+    const blob = new Blob([packed], { type: WORD_MIME });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'TCI_OAC_Minutes_' + new Date().toISOString().split('T')[0] + '.docx';
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    setStatus('Word file downloaded — open in Word to edit and distribute');
+  } catch (err) {
+    console.error(err);
+    setStatus('Error building Word file — ' + err.message);
+  }
+  btn.disabled = false;
 }
 
 function closeModal() {
